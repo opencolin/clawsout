@@ -36,6 +36,8 @@ import ResearchDisplay, {
 import SavedPodcasts, {
   rememberSavedPodcast,
 } from "@/components/SavedPodcasts";
+import { upload } from "@vercel/blob/client";
+import { makePodcastSlug } from "@/lib/slug";
 import type { UserVoice } from "@/lib/elevenlabs";
 import type {
   ResearchAngle,
@@ -695,10 +697,18 @@ export default function Home() {
     if (!audioUrl || !script || !transcript) return;
     setSaveState({ phase: "saving" });
     try {
+      const slug = makePodcastSlug(script.title);
+
       const audioRes = await fetch(audioUrl);
       const audioBlob = await audioRes.blob();
-      const audioFile = new File([audioBlob], `${script.title}.mp3`, {
-        type: "audio/mpeg",
+
+      // Upload the audio straight to Vercel Blob from the browser. This
+      // bypasses the 4.5 MB serverless function body limit that was causing
+      // a 413 ("Request Entity Too Large") on save.
+      const uploaded = await upload(`podcasts/${slug}/audio.mp3`, audioBlob, {
+        access: "public",
+        handleUploadUrl: "/api/podcasts/upload",
+        contentType: "audio/mpeg",
       });
 
       const sourceExcerpt = transcript.utterances
@@ -708,9 +718,13 @@ export default function Home() {
         .slice(0, 2000);
 
       const metadata = {
+        slug,
+        audioUrl: uploaded.url,
         title: script.title,
         showNotes: script.showNotes,
         lines: script.lines,
+        drivingQuestion: script.drivingQuestion,
+        premise: script.premise,
         mode,
         clawsOut,
         model,
@@ -730,13 +744,10 @@ export default function Home() {
         utteranceCount: transcript.utterances.length,
       };
 
-      const form = new FormData();
-      form.append("audio", audioFile);
-      form.append("metadata", JSON.stringify(metadata));
-
       const res = await fetch("/api/podcasts", {
         method: "POST",
-        body: form,
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(metadata),
       });
       const data = (await res.json()) as {
         slug?: string;

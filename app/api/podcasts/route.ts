@@ -1,78 +1,60 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
-  savePodcast,
+  savePodcastMetadata,
   StorageNotConfiguredError,
   type PodcastRecord,
 } from "@/lib/storage";
-import { makePodcastSlug } from "@/lib/slug";
 
 export const runtime = "nodejs";
-export const maxDuration = 60;
 
+// Saves the podcast RECORD only (small JSON). The audio MP3 is uploaded
+// directly to Blob from the browser via /api/podcasts/upload, so the large
+// payload never passes through this function — no 413.
 export async function POST(req: NextRequest) {
   try {
-    const ct = req.headers.get("content-type") || "";
-    if (!ct.includes("multipart/form-data")) {
-      return NextResponse.json(
-        { error: "expected multipart/form-data" },
-        { status: 400 },
-      );
-    }
+    const body = (await req.json()) as Partial<PodcastRecord>;
 
-    const form = await req.formData();
-    const audio = form.get("audio");
-    const metadataStr = form.get("metadata") as string | null;
-    if (!(audio instanceof File) || !metadataStr) {
-      return NextResponse.json(
-        { error: "audio file and metadata JSON required" },
-        { status: 400 },
-      );
-    }
-
-    let metadata: Partial<PodcastRecord>;
-    try {
-      metadata = JSON.parse(metadataStr);
-    } catch {
-      return NextResponse.json(
-        { error: "invalid metadata JSON" },
-        { status: 400 },
-      );
-    }
-
-    if (!metadata.title) {
+    if (!body.title) {
       return NextResponse.json({ error: "title required" }, { status: 400 });
     }
+    if (!body.slug || !/^[a-z0-9-]+$/.test(body.slug)) {
+      return NextResponse.json(
+        { error: "valid slug required" },
+        { status: 400 },
+      );
+    }
+    if (!body.audioUrl) {
+      return NextResponse.json({ error: "audioUrl required" }, { status: 400 });
+    }
 
-    const slug = makePodcastSlug(metadata.title);
     const record: PodcastRecord = {
-      slug,
-      title: metadata.title,
-      showNotes: metadata.showNotes ?? "",
-      lines: metadata.lines ?? [],
-      audioUrl: "",
+      slug: body.slug,
+      title: body.title,
+      showNotes: body.showNotes ?? "",
+      lines: body.lines ?? [],
+      drivingQuestion: body.drivingQuestion,
+      premise: body.premise,
+      audioUrl: body.audioUrl,
       savedAt: new Date().toISOString(),
-      mode: metadata.mode ?? "podcast",
-      clawsOut: metadata.clawsOut ?? 3,
-      model: metadata.model,
-      hostNames: metadata.hostNames,
-      cast: metadata.cast,
-      narratorVoiceId: metadata.narratorVoiceId,
-      research: metadata.research,
-      sourceExcerpt: metadata.sourceExcerpt,
-      sourceFormat: metadata.sourceFormat,
-      speakerCount: metadata.speakerCount,
-      utteranceCount: metadata.utteranceCount,
+      mode: body.mode ?? "podcast",
+      clawsOut: body.clawsOut ?? 3,
+      model: body.model,
+      hostNames: body.hostNames,
+      cast: body.cast,
+      narratorVoiceId: body.narratorVoiceId,
+      research: body.research,
+      sourceExcerpt: body.sourceExcerpt,
+      sourceFormat: body.sourceFormat,
+      speakerCount: body.speakerCount,
+      utteranceCount: body.utteranceCount,
     };
 
-    const result = await savePodcast({
-      record,
-      audio: await audio.arrayBuffer(),
-    });
+    await savePodcastMetadata(record);
 
     return NextResponse.json({
-      slug: result.slug,
-      audioUrl: result.audioUrl,
-      publicUrl: `/p/${result.slug}`,
+      slug: record.slug,
+      audioUrl: record.audioUrl,
+      publicUrl: `/p/${record.slug}`,
     });
   } catch (err: unknown) {
     if (err instanceof StorageNotConfiguredError) {
