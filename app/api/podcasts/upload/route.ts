@@ -13,14 +13,30 @@ export async function POST(req: NextRequest) {
       body,
       request: req,
       onBeforeGenerateToken: async (pathname) => {
-        if (
-          !pathname.startsWith("podcasts/") ||
-          !pathname.endsWith("/audio.mp3")
-        ) {
+        // podcasts/<slug>/audio.mp3  → saved podcast audio
+        // uploads/<name>            → transient source audio for transcription
+        const isPodcastAudio =
+          pathname.startsWith("podcasts/") && pathname.endsWith("/audio.mp3");
+        const isTranscribeUpload = pathname.startsWith("uploads/");
+        if (!isPodcastAudio && !isTranscribeUpload) {
           throw new Error("invalid upload path");
         }
         return {
-          allowedContentTypes: ["audio/mpeg", "audio/mp3"],
+          allowedContentTypes: [
+            "audio/mpeg",
+            "audio/mp3",
+            "audio/wav",
+            "audio/x-wav",
+            "audio/mp4",
+            "audio/m4a",
+            "audio/x-m4a",
+            "audio/ogg",
+            "audio/flac",
+            "audio/webm",
+            "video/mp4",
+            "video/webm",
+            "application/octet-stream",
+          ],
           addRandomSuffix: false,
           allowOverwrite: true,
           maximumSizeInBytes: 100 * 1024 * 1024, // 100 MB
