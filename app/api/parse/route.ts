@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { del } from "@vercel/blob";
 import { parseTranscript, fetchUrlText } from "@/lib/parsers";
 import { extractFile } from "@/lib/extractors";
 import { transcribeAudio, isAudioFile } from "@/lib/extractors/audio";
@@ -69,10 +70,55 @@ export async function POST(req: NextRequest) {
       }
     } else {
       const body = await req.json();
-      text = body.text ?? "";
-      if (body.url && !text) {
-        text = await fetchUrlText(body.url);
-        hint = "url";
+
+      // Audio uploaded to Blob from the browser (bypasses the 4.5 MB function
+      // body limit). Fetch the bytes here and transcribe via Whisper.
+      if (body.audioUrl) {
+        const whisperKey = body.byoKey || process.env.OPENAI_API_KEY;
+        if (!whisperKey) {
+          const c = missingKeyError("openai");
+          return NextResponse.json(
+            { error: c.message, code: c.code, provider: c.provider, needsByoKey: true },
+            { status: 402 },
+          );
+        }
+        let audioBytes: ArrayBuffer;
+        try {
+          const blobRes = await fetch(body.audioUrl);
+          if (!blobRes.ok) throw new Error(`fetch blob ${blobRes.status}`);
+          audioBytes = await blobRes.arrayBuffer();
+        } catch {
+          return NextResponse.json(
+            { error: "Could not read the uploaded audio. Please try again." },
+            { status: 502 },
+          );
+        }
+        const filename =
+          typeof body.filename === "string" ? body.filename : "audio.mp3";
+        const file = new File([audioBytes], filename, { type: "audio/mpeg" });
+        try {
+          text = await transcribeAudio({
+            file,
+            apiKey: whisperKey,
+            language: body.language,
+          });
+        } catch (err) {
+          const c = classifyError(err, "openai");
+          return NextResponse.json(
+            { error: c.message, code: c.code, provider: c.provider, needsByoKey: c.needsByoKey },
+            { status: c.needsByoKey ? 402 : 502 },
+          );
+        } finally {
+          // Best-effort cleanup of the transient upload.
+          void del(body.audioUrl).catch(() => {});
+        }
+        hint = "audio";
+      } else {
+        text = body.text ?? "";
+        if (body.url && !text) {
+          text = await fetchUrlText(body.url);
+          hint = "url";
+        }
       }
     }
 

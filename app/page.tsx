@@ -138,6 +138,33 @@ type ApiError = {
   needsByoKey?: boolean;
 };
 
+// Safely read a response body. If the server returned a non-JSON error page
+// (e.g. a 413 "Request Entity Too Large" or a 504 from the platform), turn it
+// into a clean { error } object instead of throwing "Unexpected token 'R'".
+async function readJson<T extends Record<string, unknown>>(
+  res: Response,
+): Promise<T & { error?: string }> {
+  const ct = res.headers.get("content-type") || "";
+  if (ct.includes("application/json")) {
+    try {
+      return (await res.json()) as T & { error?: string };
+    } catch {
+      /* fall through to text handling */
+    }
+  }
+  const body = await res.text().catch(() => "");
+  let error: string;
+  if (res.status === 413 || /request entity too large/i.test(body)) {
+    error =
+      "That upload is too large to send through the browser (over the 4.5 MB limit). Audio files now upload to storage first — if you still hit this, the file may exceed 100 MB.";
+  } else if (res.status === 504 || res.status === 408) {
+    error = "The request timed out. Try a shorter source or a faster model.";
+  } else {
+    error = body.trim().slice(0, 200) || `Request failed (${res.status})`;
+  }
+  return { error } as T & { error?: string };
+}
+
 async function streamResearch(opts: {
   transcript: Transcript;
   model: string;
@@ -415,12 +442,31 @@ export default function Home() {
     setPhase("parsing");
     try {
       let res: Response;
-      if (file) {
+      if (file && AUDIO_EXT.has(fileExt(file.name))) {
+        // Audio: upload to Blob first (bypasses the 4.5 MB function body
+        // limit), then transcribe from the URL server-side.
+        const ext = fileExt(file.name) || "mp3";
+        const uploaded = await upload(
+          `uploads/${makePodcastSlug(file.name.replace(/\.[^.]+$/, ""))}.${ext}`,
+          file,
+          {
+            access: "public",
+            handleUploadUrl: "/api/podcasts/upload",
+            contentType: file.type || "audio/mpeg",
+          },
+        );
+        res = await fetch("/api/parse", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            audioUrl: uploaded.url,
+            filename: file.name,
+            byoKey: keys.openai,
+          }),
+        });
+      } else if (file) {
         const form = new FormData();
         form.append("file", file);
-        if (AUDIO_EXT.has(fileExt(file.name)) && keys.openai) {
-          form.append("byoKey", keys.openai);
-        }
         res = await fetch("/api/parse", { method: "POST", body: form });
       } else {
         res = await fetch("/api/parse", {
@@ -429,11 +475,12 @@ export default function Home() {
           body: JSON.stringify(text.trim() ? { text } : { url }),
         });
       }
-      const data = await res.json();
+      const data = await readJson<{ transcript?: Transcript }>(res);
       if (!res.ok) {
         if (handleCreditError(data, { kind: "parse" })) return;
         throw new Error(data.error || "parse failed");
       }
+      if (!data.transcript) throw new Error("no transcript returned");
       setTranscript(data.transcript);
       setCast(autoCast(data.transcript.speakers));
       setPhase("idle");
@@ -749,11 +796,7 @@ export default function Home() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(metadata),
       });
-      const data = (await res.json()) as {
-        slug?: string;
-        publicUrl?: string;
-        error?: string;
-      };
+      const data = await readJson<{ slug?: string; publicUrl?: string }>(res);
       if (!res.ok || !data.slug || !data.publicUrl) {
         setSaveState({
           phase: "failed",
