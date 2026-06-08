@@ -40,40 +40,23 @@ function detectMissingToken(err: unknown): boolean {
   return /BLOB_READ_WRITE_TOKEN|No token found|Vercel Blob/i.test(msg);
 }
 
-export async function savePodcast(opts: {
-  record: PodcastRecord;
-  audio: ArrayBuffer | Buffer | Blob;
-}): Promise<{ slug: string; audioUrl: string; metadataUrl: string }> {
-  const { slug } = opts.record;
+// Writes the podcast record (small JSON). The audio is uploaded to Blob
+// directly from the browser, so it never passes through the function body.
+export async function savePodcastMetadata(
+  record: PodcastRecord,
+): Promise<{ slug: string; metadataUrl: string }> {
   try {
-    const audioResult = await put(`podcasts/${slug}/audio.mp3`, opts.audio, {
-      access: "public",
-      contentType: "audio/mpeg",
-      addRandomSuffix: false,
-      allowOverwrite: false,
-    });
-
-    const enriched: PodcastRecord = {
-      ...opts.record,
-      audioUrl: audioResult.url,
-    };
-
     const metaResult = await put(
-      `podcasts/${slug}/metadata.json`,
-      JSON.stringify(enriched),
+      `podcasts/${record.slug}/metadata.json`,
+      JSON.stringify(record),
       {
         access: "public",
         contentType: "application/json",
         addRandomSuffix: false,
-        allowOverwrite: false,
+        allowOverwrite: true,
       },
     );
-
-    return {
-      slug,
-      audioUrl: audioResult.url,
-      metadataUrl: metaResult.url,
-    };
+    return { slug: record.slug, metadataUrl: metaResult.url };
   } catch (err: unknown) {
     if (detectMissingToken(err)) throw new StorageNotConfiguredError();
     throw err;
