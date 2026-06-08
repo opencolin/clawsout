@@ -37,7 +37,12 @@ export class StorageNotConfiguredError extends Error {
 
 function detectMissingToken(err: unknown): boolean {
   const msg = err instanceof Error ? err.message : String(err);
-  return /BLOB_READ_WRITE_TOKEN|No token found|Vercel Blob/i.test(msg);
+  // Only the genuine "no credential" signals — NOT the generic "Vercel Blob"
+  // error prefix, which also appears on unrelated validation failures and
+  // would wrongly tell the user storage is unconfigured.
+  return /BLOB_READ_WRITE_TOKEN|No token found|requires a token|missing.{0,15}token/i.test(
+    msg,
+  );
 }
 
 // Writes the podcast record (small JSON). The audio is uploaded to Blob

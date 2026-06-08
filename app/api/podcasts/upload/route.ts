@@ -50,9 +50,12 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(json);
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : String(err);
-    const notConfigured = /BLOB_READ_WRITE_TOKEN|No token|Vercel Blob/i.test(
-      msg,
-    );
+    // Only the genuine missing-credential signals — not the generic SDK error
+    // prefix, which also fires on ordinary validation failures.
+    const notConfigured =
+      /BLOB_READ_WRITE_TOKEN|No token found|requires a token|missing.{0,15}token/i.test(
+        msg,
+      );
     return NextResponse.json(
       {
         error: notConfigured
